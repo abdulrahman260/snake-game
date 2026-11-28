@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Snake — Neon Edition</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#050508; color:#fff;
+    font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+  #canvas-wrap { position:absolute; inset:0; }
+  canvas { display:block; width:100%; height:100%; }
+
+  #ui { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+    pointer-events:none; padding:24px; }
+
+  #hud { pointer-events:auto; align-self:flex-start; margin-top:18px; margin-left:22px;
+    font-size:1.7rem; font-weight:900; letter-spacing:3px; text-transform:uppercase;
+    color:#00f2ff; text-shadow:0 0 18px #00f2ff, 0 0 45px rgba(0,242,255,.35);
+    background:rgba(0,0,0,.35); padding:8px 18px; border-radius:10px;
+    border:1px solid rgba(0,242,255,.3); backdrop-filter:blur(6px);
+    z-index:10; }
+  #score-big { font-size:2.2rem; }
+
+  #overlay { position:absolute; inset:0; background:radial-gradient(circle at center, rgba(20,10,40,.75) 0%, rgba(2,2,8,.95) 70%);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    pointer-events:auto; backdrop-filter:blur(10px); z-index:20; text-align:center; }
+  .hidden { display:none !important; }
+  h1 { font-size:4rem; margin-bottom:6px; letter-spacing:6px; color:#00f2ff;
+    text-shadow:0 0 30px #00f2ff; line-height:1.1; }
+  .subtitle { color:#b8c4ff; margin-bottom:10px; font-size:1.05rem; letter-spacing:2px;
+    text-transform:uppercase; font-weight:600; opacity:.9; }
+  #final { color:#ff00ff; font-size:1.6rem; font-weight:800; margin-bottom:6px;
+    text-shadow:0 0 20px #ff00ff; }
+  #hi { color:#888; font-size:.95rem; margin-bottom:22px; letter-spacing:1px; }
+
+  button { padding:15px 40px; font-size:1.15rem; font-weight:800; text-transform:uppercase;
+    letter-spacing:3px; color:#000; background:#00f2ff; border:none; border-radius:10px;
+    cursor:pointer; box-shadow:0 0 25px #00f2ff; transition:transform .12s,box-shadow .12s,filter .12s;
+    filter:brightness(1); }
+  button:hover { transform:scale(1.06); box-shadow:0 0 40px #00f2ff, 0 0 90px rgba(0,242,255,.6);
+    filter:brightness(1.15); }
+  button:active { transform:scale(.96); }
+
+  .controls { margin-top:16px; color:#6b7a99; font-size:.9rem; letter-spacing:1.5px;
+    font-weight:500; }
+
+  .d-pad { position:absolute; bottom:42px; right:42px; display:grid;
+    grid-template-columns:repeat(3,56px); grid-template-rows:repeat(2,56px); gap:9px;
+    pointer-events:auto; z-index:15; }
+  .dpad-btn { width:56px;height:56px; background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.14); border-radius:12px; color:#fff;
+    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    font-size:1.5rem; user-select:none; -webkit-tap-highlight-color:transparent;
+    backdrop-filter:blur(4px); transition:all .1s; }
+  .dpad-btn:active { background:rgba(0,242,255,.3); border-color:#00f2ff;
+    color:#00f2ff; transform:translateY(-2px); box-shadow:0 0 20px #00f2ff; }
+  .up { grid-column:2; grid-row:1; }
+  .left { grid-column:1; grid-row:2; }
+  .down { grid-column:2; grid-row:2; }
+  .right { grid-column:3; grid-row:2; }
+
+  @media (max-width:640px){
+    h1 { font-size:2.6rem; }
+    #hud { font-size:1.3rem; margin-top:10px; margin-left:10px; }
+    #ui { padding:10px; }
+    .d-pad { bottom:20px; right:20px; }
+    .dpad-btn { width:50px;height:50px; font-size:1.3rem; }
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-wrap"><div id="canvas"></div></div>
+
+<div id="ui">
+  <div id="hud">Score: <span id="score-big">0</span></div>
+
+  <div id="overlay">
+    <h1>3D SNAKE</h1>
+    <div class="subtitle">neon edition</div>
+    <div id="final">Final Score: 0</div>
+    <div id="hi">High Score: 0</div>
+    <button id="startBtn">Start Game</button>
+    <div class="controls">Arrow keys / WASD to move &bull; Eat the food &bull; Don't hit walls or your tail</div>
+  </div>
+
+  <div class="d-pad">
+    <div class="dpad-btn up" data-dir="up">&#9650;</div>
+    <div class="dpad-btn left" data-dir="left">&#9664;</div>
+    <div class="dpad-btn down" data-dir="down">&#9660;</div>
+    <div class="dpad-btn right" data-dir="right">&#9654;</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+<script>
+/* ---------- Config ---------- */
+const COLUMNS = 20;
+const ROWS = 20;
+const CELL = 2;
+const MIN_X = -Math.floor(COLUMNS / 2);
+const MAX_X = Math.floor((COLUMNS - 1) / 2);
+const MIN_Z = -Math.floor(ROWS / 2);
+const MAX_Z = Math.floor((ROWS - 1) / 2);
+const START_INTERVAL = 150;
+const MIN_INTERVAL = 55;
+const SPEED_STEP = 5;
+
+/* ---------- Three.js setup ---------- */
+const canvasDiv = document.getElementById('canvas');
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x050508, 3, 62);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 120);
+camera.position.set(0, 17, 26);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+canvasDiv.appendChild(renderer.domElement);
+
+/* ---------- Lights ---------- */
+const ambient = new THREE.AmbientLight(0xffffff, 0.35);
+scene.add(ambient);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+dirLight.position.set(14, 28, 14);
+dirLight.castShadow = true;
+dirLight.shadow.camera.left = -34;
+dirLight.shadow.camera.right = 34;
+dirLight.shadow.camera.top = 34;
+dirLight.shadow.camera.bottom = -34;
+dirLight.shadow.mapSize.width = 2048;
+dirLight.shadow.mapSize.height = 2048;
+dirLight.shadow.bias = -0.0005;
+scene.add(dirLight);
+
+const pointLight = new THREE.PointLight(0xff00ff, 2.2, 45);
+pointLight.position.set(0, 3, 0);
+scene.add(pointLight);
+
+/* ---------- Floor & grid ---------- */
+const floorMat = new THREE.MeshStandardMaterial({ color: 0x0b0b14, roughness: 0.85, metalness: 0.1 });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(COLUMNS * CELL, ROWS * CELL), floorMat);
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = 0;
+floor.receiveShadow = true;
+scene.add(floor);
+
+const grid = new THREE.GridHelper(COLUMNS * CELL, COLUMNS, 0x161630, 0x222240);
+grid.position.y = 0.02;
+scene.add(grid);
+
+/* ---------- Snake ---------- */
+const segmentGeo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+const headMat = new THREE.MeshStandardMaterial({ color: 0x00f2ff, emissive: 0x0088aa, emissiveIntensity: 0.6 });
+const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a6aff });
+
+const headMesh = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.62, 1.62), headMat);
+headMesh.castShadow = true;
+headMesh.receiveShadow = true;
+scene.add(headMesh);
+
+const segmentMeshes = [];
+
+function createSegmentMesh() {
+  const m = new THREE.Mesh(segmentGeo, bodyMat.clone());
+  m.castShadow = true;
+  m.receiveShadow = true;
+  scene.add(m);
+  segmentMeshes.push(m);
+  return m;
+}
+
+/* ---------- Food ---------- */
+const foodGeo = new THREE.TorusKnotGeometry(0.55, 0.22, 64, 16);
+const foodMat = new THREE.MeshStandardMaterial({ color: 0xff00ff, emissive: 0x770077, emissiveIntensity: 1 });
+const foodMesh = new THREE.Mesh(foodGeo, foodMat);
+foodMesh.castShadow = true;
+scene.add(foodMesh);
+
+/* ---------- Game state ---------- */
+let snake = [ {x:0,z:0}, {x:-1,z:0}, {x:-2,z:0} ];
+let dir = { x:1, z:0 };
+let nextDir = { x:1, z:0 };
+let food = { x:6, z:2 };
+let score = 0;
+let highScore = parseInt(localStorage.getItem('snake3d_high') || '0', 10);
+let interval = START_INTERVAL;
+let lastMoveTime = 0;
+let playing = false;
+let gameOver = false;
+
+const scoreEl = document.getElementById('score-big');
+const finalEl = document.getElementById('final');
+const hiEl = document.getElementById('hi');
+const overlay = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+
+function updateHud() {
+  scoreEl.textContent = score;
+  hiEl.textContent = 'High Score: ' + highScore;
+}
+updateHud();
+
+function spawnFood() {
+  let pos, tries = 0;
+  do {
+    pos = {
+      x: Math.floor(Math.random() * COLUMNS) - Math.floor(COLUMNS / 2),
+      z: Math.floor(Math.random() * ROWS) - Math.floor(ROWS / 2)
+    };
+    tries++;
+  } while (snake.some(s => s.x === pos.x && s.z === pos.z) && tries < 2000);
+  food = pos;
+  pointLight.position.set(food.x * CELL, 3.2, food.z * CELL);
+}
+
+/* ---------- Particles ---------- */
+const particleMat = new THREE.MeshStandardMaterial({ color: 0xff00ff });
+const particles = [];
+
+function burst(x, z) {
+  const cx = x * CELL, cz = z * CELL;
+  for (let i = 0; i < 16; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const speed = 2.5 + Math.random() * 5;
+    const p = {
+      x: cx, y: 1.4, z: cz,
+      vx: Math.cos(ang) * speed,
+      vy: 5 + Math.random() * 6,
+      vz: Math.sin(ang) * speed,
+      life: 1,
+      decay: 0.018 + Math.random() * 0.025,
+      mesh: null
+    };
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), particleMat.clone());
+    m.position.set(cx, 1.4, cz);
+    m.castShadow = true;
+    scene.add(m);
+    p.mesh = m;
+    particles.push(p);
+  }
+}
+
+/* ---------- Rendering helpers ---------- */
+function cellToWorld(c) { return c * CELL; }
+
+function renderSnake() {
+  // head
+  const h = snake[0];
+  headMesh.position.set(cellToWorld(h.x), 0.81, cellToWorld(h.z));
+  headMesh.lookAt(
+    cellToWorld(h.x + dir.x),
+    0.81,
+    cellToWorld(h.z + dir.z)
+  );
+
+  // body segments (reuse pooled meshes)
+  const needed = snake.length;
+  while (segmentMeshes.length < needed) createSegmentMesh();
+  for (let i = 0; i < segmentMeshes.length; i++) {
+    if (i < needed) {
+      const s = snake[i];
+      const m = segmentMeshes[i];
+      m.position.set(cellToWorld(s.x), 0.72, cellToWorld(s.z));
+      // color fades from head blue toward deeper blue down the body
+      const t = i / Math.max(1, needed - 1);
+      m.material.color.setHex(0x1a40ff).lerp(new THREE.Color(0x5a2aff), t);
+      m.material.emissive.setHex(0x001133);
+      m.visible = true;
+    } else {
+      segmentMeshes[i].visible = false;
+    }
+  }
+}
+
+function renderFood(time) {
+  foodMesh.position.set(cellToWorld(food.x), 1.1 + Math.sin(time * 0.004) * 0.25, cellToWorld(food.z));
+  foodMesh.rotation.y += 0.02;
+  foodMesh.rotation.x += 0.015;
+}
+
+function renderParticles(time) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    if (p.life <= 0) {
+      if (p.mesh) { scene.remove(p.mesh); p.mesh = null; }
+      particles.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx; p.y += p.vy; p.z += p.vz;
+    p.vy -= 0.18; // gravity
+    p.life -= p.decay;
+    const m = p.mesh;
+    if (m) {
+      m.position.set(p.x, p.y, p.z);
+      m.scale.setScalar(p.life);
+      m.material.opacity = p.life;
+    }
+  }
+}
+
+/* ---------- Game logic ---------- */
+function startGame() {
+  snake = [ {x:0,z:0}, {x:-1,z:0}, {x:-2,z:0} ];
+  dir = { x:1, z:0 };
+  nextDir = { x:1, z:0 };
+  score = 0;
+  interval = START_INTERVAL;
+  gameOver = false;
+  playing = true;
+  lastMoveTime = performance.now();
+  overlay.classList.add('hidden');
+  updateHud();
+  spawnFood();
+}
+
+function gameOverScreen() {
+  playing = false;
+  gameOver = true;
+  if (score > highScore) {
+    highScore = score;
+    localStorage.setItem('snake3d_high', String(highScore));
+  }
+  finalEl.textContent = 'Final Score: ' + score;
+  hiEl.textContent = 'High Score: ' + highScore;
+  overlay.classList.remove('hidden');
+}
+
+function step() {
+  if (!playing || gameOver) return;
+  dir = nextDir;
+
+  const head = snake[0];
+  const newHead = { x: head.x + dir.x, z: head.z + dir.z };
+
+  // wall collision
+  if (newHead.x < MIN_X || newHead.x > MAX_X || newHead.z < MIN_Z || newHead.z > MAX_Z) {
+    gameOverScreen();
+    return;
+  }
+
+  const growing = (newHead.x === food.x && newHead.z === food.z);
+
+  // self collision (tail is allowed because it moves away this frame)
+  const body = growing ? snake : snake.slice(0, -1);
+  if (body.some(s => s.x === newHead.x && s.z === newHead.z)) {
+    gameOverScreen();
+    return;
+  }
+
+  snake.unshift(newHead);
+
+  if (growing) {
+    score += 10;
+    interval = Math.max(MIN_INTERVAL, interval - SPEED_STEP);
+    updateHud();
+    burst(food.x, food.z);
+    spawnFood();
+  } else {
+    snake.pop();
+  }
+}
+
+function setDirection(dx, dz) {
+  // prevent 180-degree turns
+  if (playing && !gameOver) {
+    if (dx === -dir.x && dz === -dir.z) return;
+    nextDir = { x: dx, z: dz };
+  }
+}
+
+/* ---------- Input ---------- */
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowup' || k === 'w')      setDirection(0, -1);
+  else if (k === 'arrowdown' || k === 's') setDirection(0, 1);
+  else if (k === 'arrowleft' || k === 'a') setDirection(-1, 0);
+  else if (k === 'arrowright' || k === 'd') setDirection(1, 0);
+});
+
+startBtn.addEventListener('click', () => startGame());
+
+document.querySelectorAll('.dpad-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const d = btn.dataset.dir;
+    if (d === 'up')    setDirection(0, -1);
+    if (d === 'down')  setDirection(0, 1);
+    if (d === 'left')  setDirection(-1, 0);
+    if (d === 'right') setDirection(1, 0);
+  });
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ---------- Main loop ---------- */
+function animate(time) {
+  requestAnimationFrame(animate);
+
+  const delta = time - lastMoveTime;
+  if (playing && !gameOver && delta >= interval) {
+    step();
+    lastMoveTime = time;
+  }
+
+  renderSnake();
+  renderFood(time);
+  renderParticles(time);
+
+  // subtle camera sway for a lively 3D feel
+  const sway = Math.sin(time * 0.0012) * 0.6;
+  camera.position.x = sway;
+  camera.lookAt(sway * 0.5, 0, 0);
+
+  renderer.render(scene, camera);
+}
+
+// kick off
+renderSnake();
+spawnFood();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
